@@ -37,6 +37,10 @@ import "./snapshots";
 // The "Rebalance" page: move pods off over-full nodes onto the ones with room.
 // Kubernetes never moves a running pod by itself, so this is a deliberate action.
 import "./rebalance";
+// The "Notifications" page: the administrator's address and the SMTP relay that
+// delivers this node's alerts. The address is set by the installer; the relay is
+// configured here because an address alone cannot send mail.
+import "./notifications";
 import { kubeosTheme } from "./theme";
 
 /**

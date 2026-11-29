@@ -1,3 +1,16 @@
+kubeos-dashboard (0.1.0-21) trixie; urgency=medium
+
+  * A Notifications page: the administrator's address and the SMTP relay that
+    delivers this node's alerts (user spec, 2026-11-29). The address comes from the
+    installer (/etc/kubeos/admin-email) and is editable here; the relay (host, port,
+    username, password, TLS, from) is stored in /etc/kubeos/smtp.conf and written to
+    /etc/msmtprc, both 0600, and the password is never sent back to the browser. A
+    banner says so when no relay is configured, and "Send test email" runs msmtp on
+    the node through kubeos-console.service - no Pod, as always.
+    New console endpoints: GET/POST /notifications and POST /notifications/test.
+
+ -- KubeOS <mail@kubeos.in>  Sat, 29 Nov 2026 13:20:00 +0530
+
 kubeos-dashboard (0.1.0-20) trixie; urgency=medium
 
   * The two children of the Helm group lost their little glyphs: "Releases" and "Install" now render as

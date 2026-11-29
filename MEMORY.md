@@ -2467,6 +2467,13 @@ and both pages are untouched. Package `0.1.0-20`, published to `repo.kubeos.in`,
 
 **How the Helm work reached git:** everything from 0.1.0-18/19/20 landed in one commit on `dev`, which was then
 merged into `main` and both were pushed - the user's instruction was *"push to kubeos-dashboard dev and main both
-this time only"*. `dev` is the working branch and the one the package is built from; `main` carries the merged
-result so the two cannot disagree about a shipped feature again (the trap from 2026-11-19, when a package was built
-from a stale `main`).
+this time only"*. Measured after the push: `dev` = `e00c83d`, `main` = `c551bdb` (the merge), **identical trees**
+(`git diff --quiet dev main`), matching `git ls-remote`. `dev` is the working branch and the one the package is built
+from; `main` carries the merged result so the two cannot disagree about a shipped feature again (the trap from
+2026-11-19, when a package was built from a stale `main`).
+
+**The archive was already correct for this release** - checked, not assumed:
+`repo.kubeos.in/dists/trixie/main/binary-amd64/Packages` lists exactly one `kubeos-dashboard` stanza,
+`Version: 0.1.0-20`, and its pool object `pool/main/k/kubeos-dashboard/kubeos-dashboard_0.1.0-20_all.deb` answers a
+HEAD request with **200**, so the newest build is both indexed and downloadable (the 0.1.0-19 orphan was pruned in
+the same pass).
