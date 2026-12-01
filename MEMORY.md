@@ -2467,6 +2467,54 @@ and both pages are untouched. Package `0.1.0-20`, published to `repo.kubeos.in`,
 
 **How the Helm work reached git:** everything from 0.1.0-18/19/20 landed in one commit on `dev`, which was then
 merged into `main` and both were pushed - the user's instruction was *"push to kubeos-dashboard dev and main both
-this time only"*. `dev` is the working branch and the one the package is built from; `main` carries the merged
-result so the two cannot disagree about a shipped feature again (the trap from 2026-11-19, when a package was built
-from a stale `main`).
+this time only"*. Measured after the push: `dev` = `e00c83d`, `main` = `c551bdb` (the merge), **identical trees**
+(`git diff --quiet dev main`), matching `git ls-remote`. `dev` is the working branch and the one the package is built
+from; `main` carries the merged result so the two cannot disagree about a shipped feature again (the trap from
+2026-11-19, when a package was built from a stale `main`).
+
+**The archive was already correct for this release** - checked, not assumed:
+`repo.kubeos.in/dists/trixie/main/binary-amd64/Packages` lists exactly one `kubeos-dashboard` stanza,
+`Version: 0.1.0-20`, and its pool object `pool/main/k/kubeos-dashboard/kubeos-dashboard_0.1.0-20_all.deb` answers a
+HEAD request with **200**, so the newest build is both indexed and downloadable (the 0.1.0-19 orphan was pruned in
+the same pass).
+
+## 2026-12-01 19:55 — `0.1.0-22`: the console token no longer reaches the journal or browser history (H1)
+
+The etcd snapshot Download button was an `<a href>` carrying `?token=<console token>`; the gateway's
+`log_message` logged the full request line, so the root-PTY token was written to the persistent journal,
+and the URL stayed in browser history. Fixed in two places: `authproxy.py` redacts `token=…` in
+`Gateway.log_message` (same idea as `console.py`), and `snapshots.tsx` downloads through `consoleFetch`
+(Authorization header) and saves a Blob, so no URL carries the token. Verified on 192.168.122.5:
+the downloaded snapshot's sha256 matches the node's file, `journalctl -u kubeos-dashboard-auth` shows
+`token=…` only (no real token), the page URL stays `/c/main/kubeos-snapshots`, and the Shell still
+works (`uid=0(root)`). Package `0.1.0-22` built locally on the builder, **not uploaded**; the old
+`0.1.0-21` deb stays on Cloudflare until the user says. Pushed to `dev` only.
+
+## 2026-12-01 21:23 — `0.1.0-23`: Restart/Power off go through the gateway (H5)
+
+The two node actions still used the console's direct port (`https://<host>:30444/action/...`), a
+different browser origin from the dashboard, so they failed with `ERR_CERT_AUTHORITY_INVALID` when
+the user had clicked through the dashboard's certificate warning instead of importing the cluster
+CA — and the error hint claimed no second certificate was needed. They now use
+`consoleFetch(config, '/action/<verb>')`, i.e. `/console-api/action/<verb>` on the dashboard's own
+origin, exactly like the Shell; the gateway proxies to `127.0.0.1:30444`. Verified on 192.168.122.5:
+the browser request is `POST https://192.168.122.5:30443/console-api/action/restart` (202), the node
+rebooted and came back Ready with all units active; Power off goes to
+`/console-api/action/poweroff`; the Shell still works. Package `0.1.0-23` built locally on the
+builder, **not uploaded**; the old `0.1.0-22` stays on Cloudflare. Pushed to `dev` only.
+
+## 2026-12-01 21:45 — `0.1.0-24`: the join string no longer carries a permanent cluster-admin token (H6)
+
+"Generate token" created a legacy `kubernetes.io/service-account-token` Secret for the
+`kubeos-dashboard` SA (bound to cluster-admin); its token never expires, and the page described
+only the 60-minute kubeadm bootstrap token. It now mints a 1-hour token with the TokenRequest API
+(`expirationSeconds: 3600`) and the page says so. The joining node's `install.sh` exchanges that
+short-lived token for a 1-year token for the same SA and writes it only to the node's
+`/etc/kubeos-dashboard/kubeconfig`, so a leaked join string stops being cluster-admin after an
+hour while the node's dashboard keeps working. `kubeos-node-join` no longer overwrites the
+installer's kubeconfig with the handover one (the old unconditional `cmp` did exactly that).
+Verified on 192.168.122.5: the join string's token has `exp` 60 minutes out; the install.sh
+exchange produced a token with `exp` 365 days; the join guard keeps the long kubeconfig when the
+installer succeeds and falls back to the short one when it fails; the legacy Secret is not
+created. Packages `kubeos-dashboard 0.1.0-24` and `kubeos-cli 1.0.0-35` built locally, **not
+uploaded**; the old debs stay on Cloudflare. Pushed to `dev` only (both repos).

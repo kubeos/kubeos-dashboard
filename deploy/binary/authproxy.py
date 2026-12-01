@@ -43,6 +43,7 @@ import http.client
 import json
 import os
 import pwd
+import re
 import secrets
 import select
 import socket
@@ -1205,8 +1206,15 @@ class Gateway(BaseHTTPRequestHandler):
             self.send_header(key, value)
         super().end_headers()
 
+    # The request line can carry a credential in its query string: the snapshot download
+    # puts the console token there, and the WebSocket handshake needs it. The console's own
+    # logger redacts it; this gateway must too, or a root-PTY token lands in the persistent
+    # journal. Redact before the line reaches log().
+    TOKEN_IN_URL = re.compile(r"(token=)[^&\s\"]+")
+
     def log_message(self, fmt: str, *args) -> None:
-        log(f"{self.client_address[0]} {fmt % args}")
+        line = self.TOKEN_IN_URL.sub(r"\1…", fmt % args)
+        log(f"{self.client_address[0]} {line}")
 
     # -- helpers -----------------------------------------------------------------
     def _cookie_user(self) -> str | None:

@@ -23,7 +23,7 @@ import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import React from 'react';
 
-import { consoleConfig, consoleFetch, consoleJson, consoleUrl } from './consoleapi';
+import { consoleConfig, consoleFetch, consoleJson } from './consoleapi';
 
 interface Snapshot {
   name: string;
@@ -56,12 +56,10 @@ function KubeosSnapshotsPage() {
   const [directory, setDirectory] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [token, setToken] = React.useState('');
 
   const load = React.useCallback(async () => {
     try {
       const config = await consoleConfig();
-      setToken(config.token);
       const answer = await consoleFetch(config, '/etcd/snapshots');
       const body = await consoleJson<any>(answer);
       if (body?.ok === false) {
@@ -91,6 +89,38 @@ function KubeosSnapshotsPage() {
         throw new Error(String(body?.error ?? `HTTP ${answer.status}`));
       }
       await load();
+    } catch (reason: any) {
+      setError(String(reason?.message ?? reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Download through the gateway with the token in the Authorization header, then save the
+  // bytes from a Blob. The old version put ?token=… in an <a href>, which wrote the root-PTY
+  // credential into the browser history and into the gateway's access log.
+  const download = async (name: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const config = await consoleConfig();
+      const answer = await consoleFetch(
+        config,
+        `/etcd/snapshot?name=${encodeURIComponent(name)}`
+      );
+      if (!answer.ok) {
+        const body = await answer.json().catch(() => null);
+        throw new Error(String(body?.error ?? `HTTP ${answer.status}`));
+      }
+      const blob = await answer.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
     } catch (reason: any) {
       setError(String(reason?.message ?? reason));
     } finally {
@@ -183,9 +213,7 @@ function KubeosSnapshotsPage() {
                 </Box>
                 <Box component="td" sx={{ py: 0.6, pr: 2, fontSize: '0.82rem' }}>{human(entry.bytes)}</Box>
                 <Box component="td" sx={{ py: 0.6, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  <Button size="small"
-                    href={consoleUrl(`/etcd/snapshot?name=${encodeURIComponent(entry.name)}&token=${encodeURIComponent(token)}`)}
-                    target="_blank" rel="noopener">
+                  <Button size="small" disabled={busy} onClick={() => download(entry.name)}>
                     Download
                   </Button>
                   <Button size="small" color="inherit" disabled={busy} onClick={() => remove(entry.name)}

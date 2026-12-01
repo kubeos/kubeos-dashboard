@@ -1,3 +1,54 @@
+kubeos-dashboard (0.1.0-24) trixie; urgency=medium
+
+  * The join string no longer carries a non-expiring cluster-admin token.
+    "Generate token" now mints a 1-hour token with the TokenRequest API
+    instead of a legacy kubernetes.io/service-account-token Secret, and the
+    page says so. The joining node's install.sh exchanges that short-lived
+    token for a 1-year token for the same ServiceAccount and stores it only
+    on the node, so a leaked join string stops being cluster-admin after an
+    hour while the node's dashboard keeps working.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 21:45:00 +0530
+
+kubeos-dashboard (0.1.0-23) trixie; urgency=medium
+
+  * Restart and Power off now go through the dashboard's own origin
+    (/console-api/action/<verb>) like the Shell, instead of the console's
+    direct port 30444. The direct URL was a different browser origin, so it
+    failed with ERR_CERT_AUTHORITY_INVALID whenever the user had clicked
+    through the dashboard's certificate warning instead of importing the
+    cluster CA - and the error hint said no second certificate was needed.
+    The gateway proxies the action to 127.0.0.1:30444, so the browser only
+    needs the certificate it already accepted for the dashboard.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 21:23:00 +0530
+
+kubeos-dashboard (0.1.0-22) trixie; urgency=medium
+
+  * H1: the etcd snapshot Download button no longer puts the console token in
+    the URL. It fetches the file through the gateway with the token in the
+    Authorization header and saves it from a Blob, so the root-PTY credential
+    never reaches the browser history. The gateway also redacts token=... in
+    its access log, so a token in any query string cannot land in the
+    persistent journal. Verified on the test node: the downloaded snapshot
+    matches the node's file byte for byte, the journal has no token, and the
+    Shell still works.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 19:55:00 +0530
+
+kubeos-dashboard (0.1.0-21) trixie; urgency=medium
+
+  * A Notifications page: the administrator's address and the SMTP relay that
+    delivers this node's alerts (user spec, 2026-11-29). The address comes from the
+    installer (/etc/kubeos/admin-email) and is editable here; the relay (host, port,
+    username, password, TLS, from) is stored in /etc/kubeos/smtp.conf and written to
+    /etc/msmtprc, both 0600, and the password is never sent back to the browser. A
+    banner says so when no relay is configured, and "Send test email" runs msmtp on
+    the node through kubeos-console.service - no Pod, as always.
+    New console endpoints: GET/POST /notifications and POST /notifications/test.
+
+ -- KubeOS <mail@kubeos.in>  Sat, 29 Nov 2026 13:20:00 +0530
+
 kubeos-dashboard (0.1.0-20) trixie; urgency=medium
 
   * The two children of the Helm group lost their little glyphs: "Releases" and "Install" now render as

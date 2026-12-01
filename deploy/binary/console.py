@@ -634,6 +634,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/helm/action":
             self._helm_action_post()
             return
+        if path == "/notifications":
+            self._notifications_post()
+            return
+        if path == "/notifications/test":
+            self._notifications_test_post()
+            return
         if not path.startswith("/action/"):
             self.send_error(404)
             return
@@ -1533,6 +1539,224 @@ class Handler(BaseHTTPRequestHandler):
         )
         self._json(200, {"ok": True, "state": state, "log": (tail.stdout or "").strip()})
 
+    # ---- notifications: the administrator's address and the SMTP relay -------
+    # The installer asks for the administrator's address and writes it to
+    # /etc/kubeos/admin-email. This is where it is edited afterwards, together with
+    # the SMTP relay that actually delivers the mail. Nothing here is an account:
+    # the address is a local "send alerts to" setting, never verified, never sent
+    # anywhere except the SMTP server the operator configures.
+    ADMIN_EMAIL_FILE = "/etc/kubeos/admin-email"
+    SMTP_CONF_FILE = "/etc/kubeos/smtp.conf"
+    MSMTPRC = "/etc/msmtprc"
+    EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+    @staticmethod
+    def _read_kv(path):
+        data = {}
+        try:
+            with open(path) as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, value = line.split("=", 1)
+                    data[key.strip()] = value.strip()
+        except OSError:
+            pass
+        return data
+
+    def _notifications_get(self) -> None:
+        if not self._action_allowed():
+            self._json(403, {"ok": False, "error": "bad token"})
+            return
+        email = ""
+        try:
+            with open(self.ADMIN_EMAIL_FILE) as fh:
+                email = fh.read().strip()
+        except OSError:
+            pass
+        smtp = self._read_kv(self.SMTP_CONF_FILE)
+        self._json(200, {
+            "ok": True,
+            "admin_email": email,
+            "smtp": {
+                "host": smtp.get("host", ""),
+                "port": smtp.get("port", "587"),
+                "user": smtp.get("user", ""),
+                "from": smtp.get("from", ""),
+                "tls": smtp.get("tls", "starttls"),
+                # the password is never sent back, only whether one is stored
+                "password_set": bool(smtp.get("password")),
+            },
+            "msmtp": bool(shutil.which("msmtp")),
+        })
+
+    def _notifications_post(self) -> None:
+        if not self._action_allowed():
+            self._json(403, {"ok": False, "error": "bad token"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._json(400, {"ok": False, "error": "bad Content-Length"})
+            return
+        if length <= 0 or length > 8192:
+            self._json(400, {"ok": False, "error": "expected a small JSON body"})
+            return
+        try:
+            request = json.loads(self.rfile.read(length).decode("utf-8", "replace"))
+        except (ValueError, UnicodeDecodeError):
+            self._json(400, {"ok": False, "error": "the body is not JSON"})
+            return
+        if not isinstance(request, dict):
+            self._json(400, {"ok": False, "error": "the body must be a JSON object"})
+            return
+
+        if "admin_email" in request:
+            email = str(request.get("admin_email") or "").strip()
+            if email and not self.EMAIL_RE.match(email):
+                self._json(400, {"ok": False,
+                                 "error": "that does not look like an email address"})
+                return
+            try:
+                os.makedirs(os.path.dirname(self.ADMIN_EMAIL_FILE), exist_ok=True)
+                with open(self.ADMIN_EMAIL_FILE, "w") as fh:
+                    fh.write(email + "\n")
+                os.chmod(self.ADMIN_EMAIL_FILE, 0o644)
+            except OSError as exc:
+                self._json(500, {"ok": False,
+                                 "error": "could not save the address: %s" % exc})
+                return
+
+        smtp = request.get("smtp")
+        if isinstance(smtp, dict):
+            current = self._read_kv(self.SMTP_CONF_FILE)
+            host = str(smtp.get("host") or "").strip()
+            port = str(smtp.get("port") or "587").strip()
+            user = str(smtp.get("user") or "").strip()
+            sender = str(smtp.get("from") or "").strip()
+            tls = str(smtp.get("tls") or "starttls").strip()
+            password = smtp.get("password")
+            if port and not port.isdigit():
+                self._json(400, {"ok": False, "error": "the SMTP port must be a number"})
+                return
+            if tls not in ("starttls", "tls", "none"):
+                self._json(400, {"ok": False,
+                                 "error": "TLS must be starttls, tls or none"})
+                return
+            if host and not self.EMAIL_RE.match(sender or ""):
+                # the envelope sender defaults to the login, then to kubeos@<host>
+                sender = user if self.EMAIL_RE.match(user or "") else "kubeos@" + host
+            values = {"host": host, "port": port or "587", "user": user,
+                      "from": sender, "tls": tls}
+            if isinstance(password, str) and password:
+                values["password"] = password
+            elif current.get("password"):
+                values["password"] = current["password"]
+            try:
+                os.makedirs(os.path.dirname(self.SMTP_CONF_FILE), exist_ok=True)
+                with open(self.SMTP_CONF_FILE, "w") as fh:
+                    for key in ("host", "port", "user", "from", "tls", "password"):
+                        if values.get(key):
+                            fh.write("%s=%s\n" % (key, values[key]))
+                os.chmod(self.SMTP_CONF_FILE, 0o600)
+            except OSError as exc:
+                self._json(500, {"ok": False,
+                                 "error": "could not save the SMTP settings: %s" % exc})
+                return
+            self._write_msmtprc(values)
+
+        self._json(200, {"ok": True})
+
+    def _write_msmtprc(self, values) -> None:
+        """msmtp reads /etc/msmtprc, which must be 0600 because it holds the
+        password. Written from the settings so there is one source of truth."""
+        host = values.get("host") or ""
+        if not host:
+            return
+        tls = values.get("tls") or "starttls"
+        lines = [
+            "# written by the KubeOS dashboard (Notifications page). Do not edit by",
+            "# hand: the page rewrites this file whenever the settings are saved.",
+            "defaults",
+            "auth %s" % ("on" if values.get("user") else "off"),
+            "tls %s" % ("off" if tls == "none" else "on"),
+        ]
+        if tls == "starttls":
+            lines.append("tls_starttls on")
+        elif tls == "tls":
+            lines.append("tls_starttls off")
+        if tls != "none":
+            lines.append("tls_trust_file /etc/ssl/certs/ca-certificates.crt")
+        lines += [
+            "",
+            "account kubeos",
+            "host %s" % host,
+            "port %s" % (values.get("port") or "587"),
+            "from %s" % (values.get("from") or "kubeos@" + host),
+        ]
+        if values.get("user"):
+            lines.append("user %s" % values["user"])
+        if values.get("password"):
+            lines.append("password %s" % values["password"])
+        lines += ["", "account default : kubeos", ""]
+        try:
+            with open(self.MSMTPRC, "w") as fh:
+                fh.write("\n".join(lines))
+            os.chmod(self.MSMTPRC, 0o600)
+        except OSError as exc:
+            log("could not write %s: %s" % (self.MSMTPRC, exc))
+
+    def _notifications_test_post(self) -> None:
+        if not self._action_allowed():
+            self._json(403, {"ok": False, "error": "bad token"})
+            return
+        email = ""
+        try:
+            with open(self.ADMIN_EMAIL_FILE) as fh:
+                email = fh.read().strip()
+        except OSError:
+            pass
+        if not email:
+            self._json(400, {"ok": False,
+                             "error": "no administrator address is saved yet"})
+            return
+        smtp = self._read_kv(self.SMTP_CONF_FILE)
+        if not smtp.get("host"):
+            self._json(400, {"ok": False,
+                             "error": "no SMTP server is configured, so nothing can be "
+                                      "delivered"})
+            return
+        msmtp = shutil.which("msmtp")
+        if not msmtp:
+            self._json(500, {"ok": False, "error": "msmtp is not installed on this node"})
+            return
+        host = socket.gethostname()
+        message = (
+            "From: %s\n"
+            "To: %s\n"
+            "Subject: KubeOS test notification\n"
+            "Date: %s\n"
+            "\n"
+            "This is a test message from %s.\n"
+            "If you can read it, this node can deliver alerts to this address.\n"
+            % (smtp.get("from") or "kubeos@" + host, email,
+               time.strftime("%a, %d %b %Y %H:%M:%S %z"), host)
+        )
+        try:
+            proc = subprocess.run([msmtp, "-a", "kubeos", "--", email],
+                                  input=message, text=True, capture_output=True,
+                                  timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self._json(500, {"ok": False, "error": "could not run msmtp: %s" % exc})
+            return
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()[:400]
+            self._json(502, {"ok": False,
+                             "error": "the SMTP server refused the message: %s" % detail})
+            return
+        self._json(200, {"ok": True, "detail": "test message sent to %s" % email})
+
     def do_GET(self) -> None:  # noqa: N802 - http.server naming
         parsed = urlparse(self.path)
         if parsed.path == "/healthz":
@@ -1592,6 +1816,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/helm/charts":
             self._helm_charts_get()
+            return
+        if parsed.path == "/notifications":
+            self._notifications_get()
             return
         if parsed.path != "/ws":
             self.send_error(404)
