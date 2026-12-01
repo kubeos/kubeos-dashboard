@@ -1,3 +1,16 @@
+kubeos-dashboard (0.1.0-22) trixie; urgency=medium
+
+  * H1: the etcd snapshot Download button no longer puts the console token in
+    the URL. It fetches the file through the gateway with the token in the
+    Authorization header and saves it from a Blob, so the root-PTY credential
+    never reaches the browser history. The gateway also redacts token=... in
+    its access log, so a token in any query string cannot land in the
+    persistent journal. Verified on the test node: the downloaded snapshot
+    matches the node's file byte for byte, the journal has no token, and the
+    Shell still works.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 19:55:00 +0530
+
 kubeos-dashboard (0.1.0-21) trixie; urgency=medium
 
   * A Notifications page: the administrator's address and the SMTP relay that

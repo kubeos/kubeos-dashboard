@@ -2477,3 +2477,15 @@ from; `main` carries the merged result so the two cannot disagree about a shippe
 `Version: 0.1.0-20`, and its pool object `pool/main/k/kubeos-dashboard/kubeos-dashboard_0.1.0-20_all.deb` answers a
 HEAD request with **200**, so the newest build is both indexed and downloadable (the 0.1.0-19 orphan was pruned in
 the same pass).
+
+## 2026-12-01 19:55 — `0.1.0-22`: the console token no longer reaches the journal or browser history (H1)
+
+The etcd snapshot Download button was an `<a href>` carrying `?token=<console token>`; the gateway's
+`log_message` logged the full request line, so the root-PTY token was written to the persistent journal,
+and the URL stayed in browser history. Fixed in two places: `authproxy.py` redacts `token=…` in
+`Gateway.log_message` (same idea as `console.py`), and `snapshots.tsx` downloads through `consoleFetch`
+(Authorization header) and saves a Blob, so no URL carries the token. Verified on 192.168.122.5:
+the downloaded snapshot's sha256 matches the node's file, `journalctl -u kubeos-dashboard-auth` shows
+`token=…` only (no real token), the page URL stays `/c/main/kubeos-snapshots`, and the Shell still
+works (`uid=0(root)`). Package `0.1.0-22` built locally on the builder, **not uploaded**; the old
+`0.1.0-21` deb stays on Cloudflare until the user says. Pushed to `dev` only.
