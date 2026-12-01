@@ -2502,3 +2502,19 @@ the browser request is `POST https://192.168.122.5:30443/console-api/action/rest
 rebooted and came back Ready with all units active; Power off goes to
 `/console-api/action/poweroff`; the Shell still works. Package `0.1.0-23` built locally on the
 builder, **not uploaded**; the old `0.1.0-22` stays on Cloudflare. Pushed to `dev` only.
+
+## 2026-12-01 21:45 — `0.1.0-24`: the join string no longer carries a permanent cluster-admin token (H6)
+
+"Generate token" created a legacy `kubernetes.io/service-account-token` Secret for the
+`kubeos-dashboard` SA (bound to cluster-admin); its token never expires, and the page described
+only the 60-minute kubeadm bootstrap token. It now mints a 1-hour token with the TokenRequest API
+(`expirationSeconds: 3600`) and the page says so. The joining node's `install.sh` exchanges that
+short-lived token for a 1-year token for the same SA and writes it only to the node's
+`/etc/kubeos-dashboard/kubeconfig`, so a leaked join string stops being cluster-admin after an
+hour while the node's dashboard keeps working. `kubeos-node-join` no longer overwrites the
+installer's kubeconfig with the handover one (the old unconditional `cmp` did exactly that).
+Verified on 192.168.122.5: the join string's token has `exp` 60 minutes out; the install.sh
+exchange produced a token with `exp` 365 days; the join guard keeps the long kubeconfig when the
+installer succeeds and falls back to the short one when it fails; the legacy Secret is not
+created. Packages `kubeos-dashboard 0.1.0-24` and `kubeos-cli 1.0.0-35` built locally, **not
+uploaded**; the old debs stay on Cloudflare. Pushed to `dev` only (both repos).

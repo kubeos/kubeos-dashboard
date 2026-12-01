@@ -219,6 +219,26 @@ if command -v kubectl >/dev/null 2>&1; then
     fi
 fi
 
+# ---- durable dashboard identity -----------------------------------------
+# A join string carries a SHORT-LIVED token (1 h) so a leaked string cannot be used as
+# cluster-admin later. This node's dashboard needs a durable identity, so exchange it for a
+# long-lived token for the same ServiceAccount and write that into the installed kubeconfig.
+# A control plane's admin.conf uses a client certificate, not a token, so it is left alone.
+if command -v kubectl >/dev/null 2>&1 && grep -q '^[[:space:]]*token:' "$CONF_DIR/kubeconfig" 2>/dev/null; then
+    token_user=$(kubectl config view --kubeconfig "$CONF_DIR/kubeconfig" \
+        -o jsonpath='{.users[0].name}' 2>/dev/null || true)
+    [ -n "$token_user" ] || token_user=kubeos-dashboard
+    long_token=$(kubectl --kubeconfig "$CONF_DIR/kubeconfig" -n kubeos-system \
+        create token kubeos-dashboard --duration=8760h 2>/dev/null) || long_token=""
+    if [ -n "$long_token" ]; then
+        kubectl --kubeconfig "$CONF_DIR/kubeconfig" config set-credentials "$token_user" \
+            --token="$long_token" >/dev/null 2>&1 &&
+            log "minted a long-lived dashboard token (1 year) for this node"
+    else
+        log "WARNING: could not mint a long-lived dashboard token; the short-lived join token stays"
+    fi
+fi
+
 # ---- TLS -----------------------------------------------------------------
 if [ -n "$TLS_CERT" ] || [ -n "$TLS_KEY" ]; then
     [ -n "$TLS_CERT" ] && [ -n "$TLS_KEY" ] || die "give both --tls-cert and --tls-key"

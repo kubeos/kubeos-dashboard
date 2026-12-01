@@ -34,6 +34,11 @@ import { consoleConfig, consoleFetch, consoleJson } from './consoleapi';
 
 const NAMESPACE = 'kubeos-system';
 const TOKEN_TTL_MINUTES = 60;
+// The join string carries a SHORT-LIVED dashboard credential. The joining node's install.sh
+// exchanges it for a long-lived token for the same ServiceAccount and stores that only on the
+// node, so a leaked join string stops being cluster-admin after this many minutes.
+const JOIN_TOKEN_MINUTES = 60;
+const JOIN_TOKEN_SECONDS = JOIN_TOKEN_MINUTES * 60;
 const TOKEN_PREFIX = 'KOSJOIN1.';
 
 /* -------------------------------------------------------------------------- */
@@ -257,35 +262,21 @@ async function dashboardKubeconfig(endpoint: string, caData: string): Promise<st
       subjects: [{ kind: 'ServiceAccount', name: DASHBOARD_SA, namespace: NAMESPACE }],
     })
   );
-  const secretName = `${DASHBOARD_SA}-token`;
-  await ignoreExists(() =>
-    ApiProxy.post(`/api/v1/namespaces/${NAMESPACE}/secrets`, {
-      apiVersion: 'v1',
-      kind: 'Secret',
-      metadata: {
-        name: secretName,
-        namespace: NAMESPACE,
-        labels: { 'kubeos.io/join': 'dashboard' },
-        annotations: { 'kubernetes.io/service-account.name': DASHBOARD_SA },
-      },
-      type: 'kubernetes.io/service-account-token',
-    })
-  );
-
-  // The token controller fills `data.token` a moment after the Secret exists.
-  let token = '';
-  for (let attempt = 0; attempt < 20 && !token; attempt++) {
-    const answer: any = await ApiProxy.request(
-      `/api/v1/namespaces/${NAMESPACE}/secrets/${secretName}`
-    );
-    const secret = answer?.json ?? answer;
-    token = secret?.data?.token ? atob(String(secret.data.token)) : '';
-    if (!token) {
-      await new Promise(resolve => setTimeout(resolve, 500));
+  // A SHORT-LIVED token for the join string. The joining node's install.sh exchanges it for a
+  // long-lived token for the same ServiceAccount and stores that only on the node, so a leaked
+  // join string stops being cluster-admin after JOIN_TOKEN_MINUTES. The old code created a
+  // legacy `kubernetes.io/service-account-token` Secret, whose token never expires.
+  const tokenRequest: any = await ApiProxy.post(
+    `/api/v1/namespaces/${NAMESPACE}/serviceaccounts/${DASHBOARD_SA}/token`,
+    {
+      apiVersion: 'authentication.k8s.io/v1',
+      kind: 'TokenRequest',
+      spec: { expirationSeconds: JOIN_TOKEN_SECONDS },
     }
-  }
+  );
+  const token = String(tokenRequest?.status?.token ?? '');
   if (!token) {
-    throw new Error('the cluster did not issue a dashboard token within 10 seconds');
+    throw new Error('the cluster did not issue a join token');
   }
 
   return `apiVersion: v1
@@ -544,8 +535,10 @@ function JoinNodePage() {
           <strong>Use this only on the node you choose as the control plane.</strong> Click,
           copy the string, then paste it into the <em>Join</em> box on every <em>other</em>
           KubeOS node — never into this same dashboard. It carries the API address, a kubeadm bootstrap token valid for{' '}
-          {TOKEN_TTL_MINUTES} minutes, and this cluster's CA fingerprint — the same three
-          values <Mono>kubeadm token create --print-join-command</Mono> prints.
+          {TOKEN_TTL_MINUTES} minutes, this cluster's CA fingerprint, and a{' '}
+          {JOIN_TOKEN_MINUTES}-minute join credential for this node's dashboard. The joining node
+          exchanges that credential for its own long-lived dashboard identity during the install,
+          so the string itself stops working after {JOIN_TOKEN_MINUTES} minutes.
         </Typography>
 
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 2 }}>

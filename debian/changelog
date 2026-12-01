@@ -1,3 +1,15 @@
+kubeos-dashboard (0.1.0-24) trixie; urgency=medium
+
+  * The join string no longer carries a non-expiring cluster-admin token.
+    "Generate token" now mints a 1-hour token with the TokenRequest API
+    instead of a legacy kubernetes.io/service-account-token Secret, and the
+    page says so. The joining node's install.sh exchanges that short-lived
+    token for a 1-year token for the same ServiceAccount and stores it only
+    on the node, so a leaked join string stops being cluster-admin after an
+    hour while the node's dashboard keeps working.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 21:45:00 +0530
+
 kubeos-dashboard (0.1.0-23) trixie; urgency=medium
 
   * Restart and Power off now go through the dashboard's own origin
