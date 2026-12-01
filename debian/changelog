@@ -1,3 +1,16 @@
+kubeos-dashboard (0.1.0-23) trixie; urgency=medium
+
+  * Restart and Power off now go through the dashboard's own origin
+    (/console-api/action/<verb>) like the Shell, instead of the console's
+    direct port 30444. The direct URL was a different browser origin, so it
+    failed with ERR_CERT_AUTHORITY_INVALID whenever the user had clicked
+    through the dashboard's certificate warning instead of importing the
+    cluster CA - and the error hint said no second certificate was needed.
+    The gateway proxies the action to 127.0.0.1:30444, so the browser only
+    needs the certificate it already accepted for the dashboard.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 21:23:00 +0530
+
 kubeos-dashboard (0.1.0-22) trixie; urgency=medium
 
   * H1: the etcd snapshot Download button no longer puts the console token in

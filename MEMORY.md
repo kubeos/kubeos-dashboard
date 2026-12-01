@@ -2489,3 +2489,16 @@ the downloaded snapshot's sha256 matches the node's file, `journalctl -u kubeos-
 `token=…` only (no real token), the page URL stays `/c/main/kubeos-snapshots`, and the Shell still
 works (`uid=0(root)`). Package `0.1.0-22` built locally on the builder, **not uploaded**; the old
 `0.1.0-21` deb stays on Cloudflare until the user says. Pushed to `dev` only.
+
+## 2026-12-01 21:23 — `0.1.0-23`: Restart/Power off go through the gateway (H5)
+
+The two node actions still used the console's direct port (`https://<host>:30444/action/...`), a
+different browser origin from the dashboard, so they failed with `ERR_CERT_AUTHORITY_INVALID` when
+the user had clicked through the dashboard's certificate warning instead of importing the cluster
+CA — and the error hint claimed no second certificate was needed. They now use
+`consoleFetch(config, '/action/<verb>')`, i.e. `/console-api/action/<verb>` on the dashboard's own
+origin, exactly like the Shell; the gateway proxies to `127.0.0.1:30444`. Verified on 192.168.122.5:
+the browser request is `POST https://192.168.122.5:30443/console-api/action/restart` (202), the node
+rebooted and came back Ready with all units active; Power off goes to
+`/console-api/action/poweroff`; the Shell still works. Package `0.1.0-23` built locally on the
+builder, **not uploaded**; the old `0.1.0-22` stays on Cloudflare. Pushed to `dev` only.

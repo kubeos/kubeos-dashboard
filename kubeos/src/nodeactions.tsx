@@ -63,7 +63,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Typography from "@mui/material/Typography";
 import React from "react";
 import { BRAND } from "./brand";
-import { certificateHint, consoleConfig } from "./consoleapi";
+import { consoleConfig, consoleFetch, ConsoleConfig } from "./consoleapi";
 
 const NAMESPACE = "kubeos-system";
 /**
@@ -212,24 +212,18 @@ function currentCluster(): string {
  */
 async function requestNodeAction(
   action: PowerAction,
-  token: string,
-  port: number
+  config: ConsoleConfig
 ): Promise<void> {
-  const target = `https://${window.location.hostname}:${port}/action/${action}`;
-  let response: Response;
-  try {
-    response = await fetch(target, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(15000),
-    });
-  } catch (reason: any) {
-    throw new Error(
-      `could not reach the node console. ${certificateHint()} (${String(
-        reason?.message ?? reason
-      )})`
-    );
-  }
+  // Through the dashboard's own origin, exactly like the Shell: the gateway proxies
+  // /console-api/action/<verb> to the console on 127.0.0.1, so the browser only ever needs the
+  // certificate it already accepted for the dashboard. The old direct URL
+  // https://<host>:30444/action/... was a different origin and failed with
+  // ERR_CERT_AUTHORITY_INVALID whenever the user had clicked through the warning instead of
+  // importing the cluster CA - while the error hint said no second certificate was needed.
+  const response = await consoleFetch(config, `/action/${action}`, {
+    method: "POST",
+    signal: AbortSignal.timeout(15000),
+  });
   if (response.status === 202) {
     return;
   }
@@ -446,8 +440,8 @@ function NodeActionDialog({
     setBusy(true);
     setError(null);
     try {
-      const { token, port } = await consoleConfig();
-      await requestNodeAction(action, token, port);
+      const config = await consoleConfig();
+      await requestNodeAction(action, config);
       onDone(
         isPowerOff
           ? `Power off requested for ${node}. The dashboard and every workload stop until it is powered on again.`
