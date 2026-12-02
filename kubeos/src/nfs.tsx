@@ -55,7 +55,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import React from "react";
 import { BRAND } from "./brand";
-import { consoleConfig, consoleFetch, consoleJson } from "./consoleapi";
+import { ConsoleConfig, consoleConfig, consoleFetch, consoleJson } from "./consoleapi";
 
 /** Sidebar/route identity. `PARENT` is Headlamp's own Storage group. */
 const PARENT = "storage";
@@ -882,6 +882,8 @@ function NfsBrowserDialog({
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [progress, setProgress] = React.useState<string | null>(null);
+  const [conflict, setConflict] = React.useState<{ file: File; remaining: File[] } | null>(null);
+  const doneRef = React.useRef(0);
   const input = React.useRef<HTMLInputElement | null>(null);
   const options = (volume.mountOptions ?? []).join(",");
 
@@ -937,29 +939,32 @@ function NfsBrowserDialog({
     load("");
   }, [load]);
 
-  const upload = async (files: FileList | null) => {
-    if (!files || files.length === 0) {
-      return;
-    }
-    const config = await consoleConfig();
-    let done = 0;
-    for (const file of Array.from(files)) {
+  const uploadNext = async (config: ConsoleConfig, files: File[]) => {
+    for (let index = 0; index < files.length; index += 1) {
+      const file = files[index];
       setProgress(`uploading ${file.name} (${humanSize(file.size)})…`);
       try {
         const response = await consoleFetch(
           config,
-          query({ name: file.name, overwrite: "1" }),
-          { method: "PUT", body: file, headers: { "Content-Type": "application/octet-stream" } }
+          query({ name: file.name, overwrite: "0" }),
+          { method: "PUT", body: file, headers: { "Content-Type": "application/octet-stream" } },
+          120000
         );
+        if (response.status === 409) {
+          // The console refuses to replace an existing file unless overwrite=1. Ask
+          // instead of silently replacing it; the remaining files wait behind the dialog.
+          setConflict({ file, remaining: files.slice(index + 1) });
+          return;
+        }
         await consoleJson(response);
-        done += 1;
+        doneRef.current += 1;
       } catch (reason: any) {
         setError(`could not upload ${file.name}: ${String(reason?.message ?? reason)}`);
         break;
       }
     }
-    setProgress(done > 0 ? `uploaded ${done} file(s)` : null);
-    if (done > 0) {
+    setProgress(doneRef.current > 0 ? `uploaded ${doneRef.current} file(s)` : null);
+    if (doneRef.current > 0) {
       await load(path);
     }
     if (input.current) {
@@ -967,8 +972,43 @@ function NfsBrowserDialog({
     }
   };
 
+  const resolveConflict = async (overwrite: boolean) => {
+    const pending = conflict;
+    if (!pending) {
+      return;
+    }
+    setConflict(null);
+    const config = await consoleConfig();
+    if (overwrite) {
+      setProgress(`uploading ${pending.file.name} (overwriting)…`);
+      try {
+        const response = await consoleFetch(
+          config,
+          query({ name: pending.file.name, overwrite: "1" }),
+          { method: "PUT", body: pending.file, headers: { "Content-Type": "application/octet-stream" } },
+          120000
+        );
+        await consoleJson(response);
+        doneRef.current += 1;
+      } catch (reason: any) {
+        setError(`could not upload ${pending.file.name}: ${String(reason?.message ?? reason)}`);
+      }
+    }
+    await uploadNext(config, pending.remaining);
+  };
+
+  const upload = async (files: FileList | null) => {
+    if (!files || files.length === 0) {
+      return;
+    }
+    doneRef.current = 0;
+    const config = await consoleConfig();
+    await uploadNext(config, Array.from(files));
+  };
+
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+    <>
+      <Dialog open onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle sx={{ pb: 1 }}>
         <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
           <span>{volume.name}</span>
@@ -1141,6 +1181,28 @@ function NfsBrowserDialog({
         </Button>
       </DialogActions>
     </Dialog>
+      <Dialog
+        open={conflict !== null}
+        onClose={(_event, reason) => {
+          if (reason !== 'backdropClick') {
+            resolveConflict(false);
+          }
+        }}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>File already exists</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">
+            <code>{conflict?.file.name}</code> already exists in this directory. Overwrite it?
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => resolveConflict(false)}>Cancel</Button>
+          <Button color="error" onClick={() => resolveConflict(true)}>Overwrite</Button>
+        </DialogActions>
+      </Dialog>
+    </>
   );
 }
 

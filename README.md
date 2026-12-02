@@ -93,18 +93,6 @@ Everything else lives in [`deploy/binary/README.md`](deploy/binary/README.md): l
 options (`--port`, `--san`, `--tls-cert/--tls-key`), the shared-identity model, and the
 unit's hardening.
 
-## Install
-
-```sh
-helm upgrade --install kubeos-dashboard headlamp \
-  --repo https://headlamp-k8s.github.io/headlamp/ \
-  --version 0.46.0 \
-  --namespace kubeos-system --create-namespace \
-  -f deploy/values.yaml
-```
-
-Then open `https://<node-ip>:30443`.
-
 ## Cluster usage metrics
 
 The CPU and memory cards need the `metrics.k8s.io` API, which Kubernetes does not
@@ -163,35 +151,24 @@ directly, the same path the Pod page's own "Terminal / Exec" button takes.
 
 ## Authentication
 
-`config.unsafeUseServiceAccountToken: true` in `deploy/values.yaml` makes
-`headlamp-server` talk to the API as its own service account, so the dashboard
-opens without a login prompt.
+The dashboard is a **host service**, not an in-cluster deployment: `kubeos-dashboard-auth`
+(the gateway) listens on `30443` with TLS and a **login page** (the node's root password),
+and `kubeos-dashboard` (Headlamp) listens on loopback behind it. There is no unauthenticated
+dashboard and no NodePort.
 
-The service account name is the pod's, not a guess: the chart names it after the
-release, `kubeos-dashboard-headlamp`.
+- **The browser** signs in on the gateway; the session is a signed, `HttpOnly`, `Secure`,
+  `SameSite=Strict` cookie with a 12-hour expiry, and logging out revokes it on the server.
+- **The gateway** proxies `/console-api/*` to `kubeos-console` on `127.0.0.1:30444`; the
+  console token is a per-machine secret (`kubeos-system/kubeos-console-token`) and the
+  console is loopback-only.
+- **The dashboard's kubeconfig** (`/etc/kubeos-dashboard/kubeconfig`) is the identity
+  Headlamp uses to talk to the API; `install.sh` writes it from the node's admin kubeconfig
+  (or the join string's handover kubeconfig on a worker). It is cluster-admin because the
+  dashboard shows everything; the gateway login is what protects it.
+- **The console** runs as root on the node for the Shell button and the node actions; it is
+  reachable only through the gateway, never on the LAN.
 
-**The binding is created by the chart itself — do not add it by hand.** Upstream's
-`templates/clusterrolebinding.yaml` is gated on `clusterRoleBinding.create`, whose
-default is `true`, and binds `clusterRoleName` (default `cluster-admin`) to that
-service account. This was verified on a live node on 2026-11-11: after
-`helm upgrade --install`, the object `kubeos-dashboard-headlamp-admin` exists with
-`.metadata.managedFields[].manager == helm` and `subjects: kubeos-dashboard-headlamp`,
-and `kubectl auth can-i list pods --as=system:serviceaccount:kubeos-system:kubeos-dashboard-headlamp`
-answers **yes** with no manual step. The command below is therefore only for a
-deployment that explicitly sets `clusterRoleBinding.create: false`, or for repairing
-a cluster where someone deleted the object:
-
-```sh
-kubectl create clusterrolebinding kubeos-dashboard-headlamp-admin \
-  --clusterrole=cluster-admin \
-  --serviceaccount=kubeos-system:kubeos-dashboard-headlamp
-```
-
-**`cluster-admin` is a development shortcut.** Before this goes into an ISO the
-binding must become a scoped `Role`/`ClusterRole` -- read on the KubeOS namespaces
-plus logs and events is what a dashboard actually needs -- because whatever it is
-granted, everyone who can reach port 30443 gets without authenticating. Setting
-`clusterRoleBinding.clusterRoleName` is the supported knob for that; keep `create: true`.
+`install.sh` sets all of this up; there is no Helm chart to install.
 
 ## Known limits
 

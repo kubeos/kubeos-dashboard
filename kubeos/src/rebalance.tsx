@@ -68,7 +68,10 @@ interface ActResult {
 const ENDPOINT = '/kubeos-rebalance';
 
 async function readPlan(): Promise<Plan> {
-  const answer = await fetch(ENDPOINT, { headers: { Accept: 'application/json' } });
+  const answer = await fetch(ENDPOINT, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(15000),
+  });
   const body = (await answer.json()) as Plan;
   if (!answer.ok || body.ok === false) {
     throw new Error(body.error || `the gateway answered ${answer.status}`);
@@ -80,6 +83,7 @@ async function act(): Promise<ActResult> {
   const answer = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(15000),
   });
   const body = (await answer.json()) as ActResult;
   if (!answer.ok || body.ok === false) {

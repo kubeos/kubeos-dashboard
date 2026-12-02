@@ -86,7 +86,10 @@ function NodeHealthSection({ resource }: any) {
 
   React.useEffect(() => {
     let cancelled = false;
-    fetch('/kubeos-node-health', { headers: { Accept: 'application/json' } })
+    fetch('/kubeos-node-health', {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    })
       .then(answer => (answer.ok ? answer.json() : Promise.reject(new Error(`HTTP ${answer.status}`))))
       .then((body: Health) => {
         if (!cancelled) setHealth(body);

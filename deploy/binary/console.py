@@ -1231,8 +1231,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.HELM_NAME.match(namespace):
             self._helm_error(400, "the namespace must look like a Kubernetes name")
             return
-        if action == "uninstall" and namespace in self.HELM_PROTECTED_NAMESPACES:
-            self._helm_error(403, ("refusing to uninstall %s/%s from a web page: namespace %s "
+        # EVERY mutating action is refused in the protected namespaces, not only uninstall:
+        # otherwise a web page could replace a control-plane release with upgrade/rollback
+        # (or install a new one there). The read-only preview (dryRun) stays allowed.
+        if not dry and namespace in self.HELM_PROTECTED_NAMESPACES:
+            self._helm_error(403, ("refusing to change %s/%s from a web page: namespace %s "
                                    "holds this node's own services (use kubectl on the node)"
                                    % (namespace, name, namespace)))
             return
@@ -1274,7 +1277,11 @@ class Handler(BaseHTTPRequestHandler):
                 if values_path:
                     argv += ["-f", values_path]
             if dry:
-                argv.append("--dry-run=client")
+                # helm 4.3.0: install/upgrade/rollback take --dry-run=client (a string
+                # flag); uninstall takes --dry-run (a boolean flag). Passing =client to
+                # uninstall is rejected by pflag, which would make the preview fail
+                # instead of showing the plan.
+                argv.append("--dry-run" if action == "uninstall" else "--dry-run=client")
             timeout = self.HELM_PREVIEW_TIMEOUT if dry else self.HELM_MUTATE_TIMEOUT
             ok, out, error = self._helm(argv, timeout)
             if not ok:
@@ -1862,7 +1869,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="KubeOS host console")
-    parser.add_argument("--listen", default="0.0.0.0")
+    parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=30444)
     parser.add_argument("--tls-cert", required=True)
     parser.add_argument("--tls-key", required=True)

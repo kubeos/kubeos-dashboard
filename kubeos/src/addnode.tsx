@@ -344,6 +344,9 @@ async function startSelfJoin(bundle: JoinBundle): Promise<string> {
  */
 const JOIN_STATES_RUNNING = ['active', 'activating', 'deactivating', 'reloading'];
 const JOIN_START_GRACE_MS = 8000;
+// The console restarts during a join, so a few null polls are expected. If it never comes
+// back, stop pretending the join is still running and let the page offer a reload.
+const JOIN_NULL_LIMIT = 20;
 const RELOAD_TRIES = 90; // 90 x 2 s = 3 min, then reload regardless
 let joinWatchTimer: number | undefined;
 
@@ -378,20 +381,33 @@ async function reloadOnceDashboardAnswers(): Promise<void> {
   window.location.reload();
 }
 
-function watchJoinUntilDone(startedAt: number): void {
+function watchJoinUntilDone(startedAt: number, onStalled?: () => void): void {
   if (joinWatchTimer !== undefined) {
     return;
   }
   let seenRunning = false;
   let finishing = false;
+  let nullPolls = 0;
   joinWatchTimer = window.setInterval(async () => {
     if (finishing) {
       return;
     }
     const body = await readJoinUnitState();
     if (body === null) {
-      return; // console unreachable: keep waiting, the unit is still running
+      nullPolls += 1;
+      if (nullPolls >= JOIN_NULL_LIMIT) {
+        // The console never came back: stop the overlay's "still working" pretence and let
+        // the page offer a reload instead of trapping the user on a full-screen notice.
+        finishing = true;
+        if (joinWatchTimer !== undefined) {
+          window.clearInterval(joinWatchTimer);
+          joinWatchTimer = undefined;
+        }
+        onStalled?.();
+      }
+      return;
     }
+    nullPolls = 0;
     if (isJoinUnitRunning(body)) {
       seenRunning = true;
       return;
@@ -456,6 +472,7 @@ function JoinNodePage() {
   const [pasted, setPasted] = React.useState('');
   const [joinError, setJoinError] = React.useState<string | null>(null);
   const [joinNotice, setJoinNotice] = React.useState<string | null>(null);
+  const [joinStalled, setJoinStalled] = React.useState(false);
   const [joining, setJoining] = React.useState(false);
 
   React.useEffect(() => {
@@ -516,10 +533,11 @@ function JoinNodePage() {
         // If this node cannot read its own cluster-info any more, let the join proceed.
       }
       const startedAt = Date.now();
+      setJoinStalled(false);
       setJoinNotice(await startSelfJoin(decoded));
       // Module-level on purpose: this component may be unmounted by Headlamp's own error screen
       // long before the join ends, and the tab must still reload itself (user, 2026-11-12).
-      watchJoinUntilDone(startedAt);
+      watchJoinUntilDone(startedAt, () => setJoinStalled(true));
       setPasted('');
     } catch (err: any) {
       setJoinError(String(err?.message ?? err));
@@ -631,13 +649,29 @@ function JoinNodePage() {
               textAlign: 'center',
             }}
           >
-            <CircularProgress size={40} sx={{ color: '#c4ff2e' }} />
-            <Typography variant="body1" sx={{ fontWeight: 700, color: '#c4ff2e' }}>
-              Joining… do not close this tab
-            </Typography>
-            <Typography variant="body2" sx={{ color: '#c9cfc6', maxWidth: 540 }}>
-              {joinNotice}
-            </Typography>
+            {joinStalled ? (
+              <>
+                <Typography variant="body1" sx={{ fontWeight: 700, color: '#ffb74d' }}>
+                  The console is not answering
+                </Typography>
+                <Typography variant="body2" sx={{ color: '#c9cfc6', maxWidth: 540 }}>
+                  The join may still be running. Reload to see the real state.
+                </Typography>
+                <Button variant="contained" onClick={() => window.location.reload()}>
+                  Reload
+                </Button>
+              </>
+            ) : (
+              <>
+                <CircularProgress size={40} sx={{ color: '#c4ff2e' }} />
+                <Typography variant="body1" sx={{ fontWeight: 700, color: '#c4ff2e' }}>
+                  Joining… do not close this tab
+                </Typography>
+                <Typography variant="body2" sx={{ color: '#c9cfc6', maxWidth: 540 }}>
+                  {joinNotice}
+                </Typography>
+              </>
+            )}
           </Box>
         )}
       </SectionBox>

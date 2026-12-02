@@ -20,6 +20,12 @@ import { registerRoute, registerSidebarEntry } from '@kinvolk/headlamp-plugin/li
 import { SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import React from 'react';
 
@@ -56,6 +62,8 @@ function KubeosSnapshotsPage() {
   const [directory, setDirectory] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [pendingDelete, setPendingDelete] = React.useState<Snapshot | null>(null);
+  const [confirmName, setConfirmName] = React.useState('');
 
   const load = React.useCallback(async () => {
     try {
@@ -83,7 +91,7 @@ function KubeosSnapshotsPage() {
     setError(null);
     try {
       const config = await consoleConfig();
-      const answer = await consoleFetch(config, '/etcd/snapshot', { method: 'POST' });
+      const answer = await consoleFetch(config, '/etcd/snapshot', { method: 'POST' }, 60000);
       const body = await consoleJson<any>(answer);
       if (!answer.ok || body?.ok === false) {
         throw new Error(String(body?.error ?? `HTTP ${answer.status}`));
@@ -106,7 +114,9 @@ function KubeosSnapshotsPage() {
       const config = await consoleConfig();
       const answer = await consoleFetch(
         config,
-        `/etcd/snapshot?name=${encodeURIComponent(name)}`
+        `/etcd/snapshot?name=${encodeURIComponent(name)}`,
+        {},
+        120000
       );
       if (!answer.ok) {
         const body = await answer.json().catch(() => null);
@@ -216,7 +226,8 @@ function KubeosSnapshotsPage() {
                   <Button size="small" disabled={busy} onClick={() => download(entry.name)}>
                     Download
                   </Button>
-                  <Button size="small" color="inherit" disabled={busy} onClick={() => remove(entry.name)}
+                  <Button size="small" color="inherit" disabled={busy}
+                    onClick={() => { setPendingDelete(entry); setConfirmName(''); }}
                     sx={{ color: '#ff9494' }}>
                     Delete
                   </Button>
@@ -226,6 +237,57 @@ function KubeosSnapshotsPage() {
           </Box>
         </Box>
       )}
+
+      <Dialog
+        open={pendingDelete !== null}
+        onClose={(_event, reason) => {
+          // A stray click outside the dialog must not discard the typed name.
+          if (reason !== 'backdropClick') {
+            setPendingDelete(null);
+            setConfirmName('');
+          }
+        }}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Delete snapshot?</DialogTitle>
+        <DialogContent>
+          <DialogContentText sx={{ mb: 2 }}>
+            This permanently deletes <code>{pendingDelete?.name}</code> from{' '}
+            <code>{directory}</code>. It cannot be undone.
+          </DialogContentText>
+          <DialogContentText sx={{ mb: 2 }}>
+            Type the file name to confirm:
+          </DialogContentText>
+          <TextField
+            autoFocus
+            fullWidth
+            size="small"
+            value={confirmName}
+            onChange={event => setConfirmName(event.target.value)}
+            placeholder={pendingDelete?.name ?? ''}
+            inputProps={{ 'aria-label': 'snapshot file name' }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => { setPendingDelete(null); setConfirmName(''); }}>
+            Cancel
+          </Button>
+          <Button
+            color="error"
+            disabled={busy || confirmName !== pendingDelete?.name}
+            onClick={async () => {
+              const name = pendingDelete?.name;
+              if (!name) return;
+              await remove(name);
+              setPendingDelete(null);
+              setConfirmName('');
+            }}
+          >
+            Delete
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Typography variant="caption" sx={{ display: 'block', mt: 2, color: DIM }}>
         Restoring is deliberately not a button: it stops etcd and the API server (this dashboard
