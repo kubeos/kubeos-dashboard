@@ -144,7 +144,7 @@ async function helmAction(config: ConsoleConfig, body: Record<string, unknown>):
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
+  }, body.dryRun ? 60000 : 120000);
   const parsed = await consoleJson<{ output?: string }>(answer);
   return String(parsed.output ?? '');
 }
@@ -154,7 +154,7 @@ async function uploadChart(config: ConsoleConfig, file: File): Promise<Uploaded>
     method: 'POST',
     headers: { 'Content-Type': 'application/gzip' },
     body: file,
-  });
+  }, 120000);
   const parsed = await consoleJson<any>(answer);
   return {
     chart: String(parsed.chart),
@@ -914,6 +914,7 @@ function RollbackDialog({
   const [revision, setRevision] = React.useState<number | null>(null);
   const [confirm, setConfirm] = React.useState('');
   const [preview, setPreview] = React.useState('');
+  const [previewed, setPreviewed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
 
@@ -924,6 +925,7 @@ function RollbackDialog({
     setRevision(candidates.length > 0 ? candidates[0].revision : null);
     setConfirm('');
     setPreview('');
+    setPreviewed(false);
     setError('');
     setBusy(false);
     // candidates is derived per render; keying on `open` is what matters here.
@@ -932,6 +934,9 @@ function RollbackDialog({
 
   const run = async (dryRun: boolean) => {
     if (revision === null) {
+      return;
+    }
+    if (!dryRun && !previewed) {
       return;
     }
     setBusy(true);
@@ -947,7 +952,9 @@ function RollbackDialog({
       });
       if (dryRun) {
         setPreview(output);
+        setPreviewed(true);
       } else {
+        setPreviewed(false);
         await onDone(`Rolled ${release.namespace}/${release.name} back to revision ${revision}.`);
       }
     } catch (reason: any) {
@@ -967,12 +974,13 @@ function RollbackDialog({
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => run(true)} disabled={busy || revision === null}>
+          <Button onClick={() => run(true)}
+            disabled={busy || revision === null || confirm !== release.name}>
             Preview
           </Button>
           <Button
             variant="contained"
-            disabled={busy || revision === null || confirm !== release.name}
+            disabled={busy || revision === null || confirm !== release.name || !previewed}
             onClick={() => run(false)}
           >
             Roll back
@@ -989,6 +997,7 @@ function RollbackDialog({
         onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
           setRevision(Number(event.target.value));
           setPreview('');
+          setPreviewed(false);
         }}
         sx={{
           background: '#0d130d', color: '#d6e2d2', border: '1px solid #1d2a1d',
@@ -1033,6 +1042,8 @@ function UninstallDialog({
 }) {
   const protectedNamespace = PROTECTED_NAMESPACES.includes(release.namespace);
   const [confirm, setConfirm] = React.useState('');
+  const [preview, setPreview] = React.useState('');
+  const [previewed, setPreviewed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
 
@@ -1041,9 +1052,39 @@ function UninstallDialog({
       return;
     }
     setConfirm('');
+    setPreview('');
+    setPreviewed(false);
     setError('');
     setBusy(false);
   }, [open]);
+
+  const run = async (dryRun: boolean) => {
+    if (!dryRun && !previewed) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const output = await helmAction(config, {
+        action: 'uninstall',
+        name: release.name,
+        namespace: release.namespace,
+        confirm,
+        dryRun,
+      });
+      if (dryRun) {
+        setPreview(output);
+        setPreviewed(true);
+      } else {
+        setPreviewed(false);
+        await onDone(`Uninstalled ${release.namespace}/${release.name}.`);
+      }
+    } catch (reason: any) {
+      setError(String(reason?.message ?? reason));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <HelmDialog
@@ -1055,27 +1096,15 @@ function UninstallDialog({
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
+          <Button onClick={() => run(true)}
+            disabled={busy || protectedNamespace || confirm !== release.name}>
+            Preview
+          </Button>
           <Button
             variant="contained"
             sx={{ background: RED, color: '#1a0000' }}
-            disabled={busy || protectedNamespace || confirm !== release.name}
-            onClick={async () => {
-              setBusy(true);
-              setError('');
-              try {
-                await helmAction(config, {
-                  action: 'uninstall',
-                  name: release.name,
-                  namespace: release.namespace,
-                  confirm,
-                });
-                await onDone(`Uninstalled ${release.namespace}/${release.name}.`);
-              } catch (reason: any) {
-                setError(String(reason?.message ?? reason));
-              } finally {
-                setBusy(false);
-              }
-            }}
+            disabled={busy || protectedNamespace || confirm !== release.name || !previewed}
+            onClick={() => run(false)}
           >
             Uninstall
           </Button>
@@ -1101,6 +1130,7 @@ function UninstallDialog({
         fullWidth
         disabled={protectedNamespace}
       />
+      <PreviewPanel text={preview} />
       <ErrorLine text={error} />
     </HelmDialog>
   );

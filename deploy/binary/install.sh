@@ -413,7 +413,7 @@ if [ "$DO_CONSOLE" -eq 1 ]; then
 
     {
         printf '# Written by kubeos-dashboard install.sh - re-run it to change the flags.\n'
-        printf 'CONSOLE_ARGS=--listen 0.0.0.0 --port %s --tls-cert %s/tls.crt --tls-key %s/tls.key --token-file %s\n' \
+        printf 'CONSOLE_ARGS=--listen 127.0.0.1 --port %s --tls-cert %s/tls.crt --tls-key %s/tls.key --token-file %s\n' \
             "$CONSOLE_PORT" "$CONF_DIR" "$CONF_DIR" "$CONSOLE_TOKEN"
     } > "$CONSOLE_ENV"
     chmod 0644 "$CONSOLE_ENV"

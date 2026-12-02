@@ -59,7 +59,6 @@ SHADOW = "/etc/shadow"
 SESSION_COOKIE = "kubeos_session"
 FAIL_WINDOW = 300.0          # seconds a failed attempt is remembered
 FAIL_LIMIT = 5               # wrong passwords per address before the answer is 429
-FAIL_HARD_LIMIT = 50         # above this we stop verifying passwords at all (CPU guard)
 MAX_BODY = 32 << 20          # a proxied request body above this is refused with 413
 # A client may not speak for itself: the gateway sets the client identity/protocol it forwards,
 # so any inbound copy has to go first. Compared lower-cased, which is what makes a lowercase
@@ -196,6 +195,11 @@ class Sessions:
     def __init__(self, key: bytes, hours: float) -> None:
         self.key = key
         self.ttl = hours * 3600.0
+        # Logout must invalidate the session on the SERVER, not only in the browser: a
+        # copied cookie otherwise keeps working until its exp (12 h). The cookie already
+        # carries a random nonce; a revoked nonce is refused by verify().
+        self.revoked: dict[str, float] = {}
+        self.lock = threading.Lock()
 
     def issue(self, user: str) -> str:
         payload = json.dumps({"u": user, "exp": time.time() + self.ttl, "n": secrets.token_hex(8)},
@@ -204,21 +208,81 @@ class Sessions:
         mac = hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
         return f"{body}.{mac}"
 
-    def verify(self, value: str) -> str | None:
+    def _payload(self, value: str) -> dict | None:
         try:
             body, mac = value.rsplit(".", 1)
         except ValueError:
             return None
         expected = hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(mac, expected):
+        # The cookie is attacker-controlled: a non-ASCII value makes compare_digest
+        # raise TypeError on str. Compare bytes so a malformed cookie is a 401.
+        try:
+            if not hmac.compare_digest(mac.encode("utf-8", "replace"), expected.encode()):
+                return None
+        except TypeError:
             return None
         try:
             data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
         except Exception:
             return None
-        if not isinstance(data, dict) or float(data.get("exp", 0)) < time.time():
+        return data if isinstance(data, dict) else None
+
+    def verify(self, value: str) -> str | None:
+        data = self._payload(value)
+        if data is None or float(data.get("exp", 0)) < time.time():
             return None
+        nonce = str(data.get("n") or "")
+        if nonce:
+            with self.lock:
+                self._prune()
+                if nonce in self.revoked:
+                    return None
         return str(data.get("u") or "") or None
+
+    def revoke(self, value: str) -> None:
+        data = self._payload(value)
+        if data is None:
+            return
+        nonce = str(data.get("n") or "")
+        if not nonce:
+            return
+        with self.lock:
+            self.revoked[nonce] = float(data.get("exp", 0))
+            self._prune()
+
+    def _prune(self) -> None:
+        now = time.time()
+        for nonce in [n for n, exp in self.revoked.items() if exp < now]:
+            del self.revoked[nonce]
+
+
+class TokenBucket:
+    """A global rate limit for login attempts.
+
+    WHY: the per-address hard cap refused the CORRECT password for 300 s once an address
+    reached 50 failures, which locks out everyone behind a NAT/jump host. A shared bucket
+    protects the CPU (crypt is expensive) without a per-address lockout: the bucket
+    refills, so the correct password gets through after a moment, and one address cannot
+    lock out the others.
+    """
+
+    def __init__(self, capacity: float, refill: float) -> None:
+        self.capacity = float(capacity)
+        self.refill = float(refill)
+        self.tokens = float(capacity)
+        self.updated = time.monotonic()
+        self.lock = threading.Lock()
+
+    def take(self) -> bool:
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = min(self.capacity,
+                              self.tokens + (now - self.updated) * self.refill)
+            self.updated = now
+            if self.tokens < 1.0:
+                return False
+            self.tokens -= 1.0
+            return True
 
 
 LOGIN_PAGE = """<!doctype html>
@@ -1187,6 +1251,7 @@ class Gateway(BaseHTTPRequestHandler):
     ca_fingerprint: str = ""
     failures: dict[str, list[float]] = {}
     failures_lock = threading.Lock()
+    login_bucket = TokenBucket(20, 2.0)
 
     # SECURITY (SECURITY-REVIEW.md S6): one place that adds the browser protections to every
     # response this gateway sends, proxied ones included. Only headers that cannot change how a
@@ -1224,6 +1289,13 @@ class Gateway(BaseHTTPRequestHandler):
             if name == SESSION_COOKIE and value:
                 return self.sessions.verify(value)
         return None
+
+    def _content_length(self) -> int:
+        """Content-Length is attacker-controlled: a non-number must be a 400, not a traceback."""
+        try:
+            return int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return -1
 
     def _send(self, code: int, body: bytes, content_type: str = "text/html; charset=utf-8",
               extra: list[tuple[str, str]] | None = None) -> None:
@@ -1505,7 +1577,7 @@ class Gateway(BaseHTTPRequestHandler):
                                       "error": "this machine is already a node of a cluster - "
                                                "open its dashboard and use Join node"})
                 return
-            length = int(self.headers.get("Content-Length") or 0)
+            length = self._content_length()
             if length <= 0 or length > 32768:
                 self._send_json(400, {"ok": False, "error": "expected a small JSON body"})
                 return
@@ -1539,25 +1611,24 @@ class Gateway(BaseHTTPRequestHandler):
 
     # -- login / logout ----------------------------------------------------------
     def _handle_login(self) -> None:
-        length = int(self.headers.get("Content-Length") or 0)
+        length = self._content_length()
         if length <= 0 or length > 4096:
             self._send(400, self._login_page("That form was empty."))
             return
         fields = parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
         user = (fields.get("user") or [""])[0].strip()
         password = (fields.get("password") or [""])[0]
-        # THE RATE LIMIT MUST NEVER REFUSE THE CORRECT PASSWORD. It used to run before the
-        # password was verified, so five wrong guesses from one address locked the real admin
-        # out for five minutes - and any stranger who could reach :30443 could do that on
-        # demand (measured 2026-11-13: five 401s, then 429 - including for the correct
-        # password). Now 429 answers WRONG passwords only, and a hard cap stops the password
-        # check itself from being used as a CPU lever.
-        failures = self._failure_count()
-        if failures >= FAIL_HARD_LIMIT:
-            log(f"{self.client_address[0]} refused: {failures} failed logins, not verifying")
-            self._send(429, self._login_page("Too many attempts - wait a few minutes."),
-                       extra=[("Retry-After", "300")])
+        # THE RATE LIMIT MUST NEVER REFUSE THE CORRECT PASSWORD. The per-address 429 below
+        # answers WRONG passwords only; the global token bucket protects the CPU (crypt is
+        # expensive) without a per-address lockout, so one address behind a NAT/jump host
+        # cannot lock out everyone else. The bucket refills, so the correct password gets
+        # through after a moment.
+        if not self.login_bucket.take():
+            log(f"{self.client_address[0]} refused: global login rate limit")
+            self._send(429, self._login_page("Too many attempts - wait a moment."),
+                       extra=[("Retry-After", "5")])
             return
+        failures = self._failure_count()
         if not password_ok(user, password):
             self._record_failure()
             log(f"{self.client_address[0]} refused: bad password for {user or '(no user)'}")
@@ -1574,6 +1645,12 @@ class Gateway(BaseHTTPRequestHandler):
         self._send(303, b"", extra=[("Location", "/"), ("Set-Cookie", cookie)])
 
     def _handle_logout(self) -> None:
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == SESSION_COOKIE and value:
+                self.sessions.revoke(value)
+                break
         cookie = (f"{SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0")
         self._send(303, b"", extra=[("Location", "/"), ("Set-Cookie", cookie)])
 
@@ -1600,7 +1677,7 @@ class Gateway(BaseHTTPRequestHandler):
     def _proxy(self) -> None:
         body = None
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            length = self._content_length()
         except ValueError:
             self._send(400, b"bad Content-Length\n", content_type="text/plain; charset=utf-8")
             return
@@ -1775,7 +1852,7 @@ class Gateway(BaseHTTPRequestHandler):
         rest = parsed.path[len(self.CONSOLE_PREFIX):] or "/"
         target = rest + (("?" + parsed.query) if parsed.query else "")
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            length = self._content_length()
         except ValueError:
             self._send(400, b"bad Content-Length\n", content_type="text/plain; charset=utf-8")
             return

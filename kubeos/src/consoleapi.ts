@@ -74,20 +74,43 @@ export function certificateHint(): string {
 export async function consoleFetch(
   config: ConsoleConfig,
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  timeoutMs = 15000
 ): Promise<Response> {
+  // fetch() has no timeout: a hung console or a stalled proxy would leave the page in
+  // "reading…" for ever. Abort after timeoutMs (the caller can pass a longer one for a
+  // slow operation such as a Helm install), and keep the caller's own signal working.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  if (init.signal) {
+    if (init.signal.aborted) {
+      controller.abort();
+    } else {
+      init.signal.addEventListener('abort', onAbort, { once: true });
+    }
+  }
   let response: Response;
   try {
     response = await fetch(consoleUrl(path), {
       ...init,
+      signal: controller.signal,
       headers: { ...(init.headers ?? {}), Authorization: `Bearer ${config.token}` },
     });
   } catch (reason: any) {
+    if (reason?.name === 'AbortError') {
+      throw new Error(
+        `the node console did not answer within ${Math.round(timeoutMs / 1000)} seconds. ${certificateHint()}`
+      );
+    }
     throw new Error(
       `could not reach the node console. ${certificateHint()} (${String(
         reason?.message ?? reason
       )})`
     );
+  } finally {
+    clearTimeout(timer);
+    init.signal?.removeEventListener('abort', onAbort);
   }
   return response;
 }

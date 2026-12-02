@@ -1,3 +1,24 @@
+kubeos-dashboard (0.1.0-25) trixie; urgency=medium
+
+  * Security and robustness pass on the gateway, the console and the pages.
+    Logout now revokes the session on the server, so a copied cookie stops
+    working instead of lasting until its 12-hour expiry; a global token
+    bucket replaces the per-address hard cap, so a NAT or jump host can no
+    longer lock everyone out and the correct password is never refused for
+    300 s; a malformed Content-Length or a non-ASCII cookie is a 400/401
+    instead of a traceback. The console now binds to 127.0.0.1 (the gateway
+    proxies it), so it is no longer reachable on the LAN. Helm refuses every
+    mutating action in the protected namespaces, not only uninstall, and the
+    uninstall preview uses helm 4's boolean --dry-run. Pages abort a hung
+    fetch after 15 s (60/120 s for slow operations) instead of showing
+    "reading..." for ever, the join overlay offers Reload when the console
+    never comes back, and Rollback/Uninstall require a preview before the
+    button enables. NFS upload asks before overwriting a file and snapshot
+    delete asks for the file name. README: the dashboard is a host service,
+    not a Helm chart; deploy/values.yaml is gone.
+
+ -- KubeOS <mail@kubeos.in>  Wed, 02 Dec 2026 13:35:00 +0530
+
 kubeos-dashboard (0.1.0-24) trixie; urgency=medium
 
   * The join string no longer carries a non-expiring cluster-admin token.
