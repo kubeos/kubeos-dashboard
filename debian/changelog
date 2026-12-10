@@ -1,0 +1,392 @@
+kubeos-dashboard (0.1.0-29) trixie; urgency=medium
+
+  * Roll back to the 0.1.0-26 tree. The 0.1.0-27 audit changes did not work as
+    expected on a node, so dev is reset to main's code and this release ships
+    exactly that payload again (same vendored release archive, same plugin
+    bundle). The version is bumped so a node that took 0.1.0-27 upgrades to it
+    with a plain apt upgrade.
+
+ -- KubeOS <mail@kubeos.in>  Wed, 10 Dec 2026 13:10:00 +0530
+
+kubeos-dashboard (0.1.0-26) trixie; urgency=medium
+
+  * Branding: the plugin now ships the remastered KubeOS mark (the 3D cube+MFZ)
+    instead of the old flat one, plus the brand kit's flat favicon. The lockup is
+    30px (28px collapsed) so the square mark stays readable next to the wordmark.
+    The embed-assets script still pointed at the pre-rename kubeos-branding/
+    folder and is fixed. No behaviour change.
+
+ -- KubeOS <mail@kubeos.in>  Mon, 08 Dec 2026 18:45:00 +0530
+
+kubeos-dashboard (0.1.0-25) trixie; urgency=medium
+
+  * Security and robustness pass on the gateway, the console and the pages.
+    Logout now revokes the session on the server, so a copied cookie stops
+    working instead of lasting until its 12-hour expiry; a global token
+    bucket replaces the per-address hard cap, so a NAT or jump host can no
+    longer lock everyone out and the correct password is never refused for
+    300 s; a malformed Content-Length or a non-ASCII cookie is a 400/401
+    instead of a traceback. The console now binds to 127.0.0.1 (the gateway
+    proxies it), so it is no longer reachable on the LAN. Helm refuses every
+    mutating action in the protected namespaces, not only uninstall, and the
+    uninstall preview uses helm 4's boolean --dry-run. Pages abort a hung
+    fetch after 15 s (60/120 s for slow operations) instead of showing
+    "reading..." for ever, the join overlay offers Reload when the console
+    never comes back, and Rollback/Uninstall require a preview before the
+    button enables. NFS upload asks before overwriting a file and snapshot
+    delete asks for the file name. README: the dashboard is a host service,
+    not a Helm chart; deploy/values.yaml is gone.
+
+ -- KubeOS <mail@kubeos.in>  Wed, 02 Dec 2026 13:35:00 +0530
+
+kubeos-dashboard (0.1.0-24) trixie; urgency=medium
+
+  * The join string no longer carries a non-expiring cluster-admin token.
+    "Generate token" now mints a 1-hour token with the TokenRequest API
+    instead of a legacy kubernetes.io/service-account-token Secret, and the
+    page says so. The joining node's install.sh exchanges that short-lived
+    token for a 1-year token for the same ServiceAccount and stores it only
+    on the node, so a leaked join string stops being cluster-admin after an
+    hour while the node's dashboard keeps working.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 21:45:00 +0530
+
+kubeos-dashboard (0.1.0-23) trixie; urgency=medium
+
+  * Restart and Power off now go through the dashboard's own origin
+    (/console-api/action/<verb>) like the Shell, instead of the console's
+    direct port 30444. The direct URL was a different browser origin, so it
+    failed with ERR_CERT_AUTHORITY_INVALID whenever the user had clicked
+    through the dashboard's certificate warning instead of importing the
+    cluster CA - and the error hint said no second certificate was needed.
+    The gateway proxies the action to 127.0.0.1:30444, so the browser only
+    needs the certificate it already accepted for the dashboard.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 21:23:00 +0530
+
+kubeos-dashboard (0.1.0-22) trixie; urgency=medium
+
+  * H1: the etcd snapshot Download button no longer puts the console token in
+    the URL. It fetches the file through the gateway with the token in the
+    Authorization header and saves it from a Blob, so the root-PTY credential
+    never reaches the browser history. The gateway also redacts token=... in
+    its access log, so a token in any query string cannot land in the
+    persistent journal. Verified on the test node: the downloaded snapshot
+    matches the node's file byte for byte, the journal has no token, and the
+    Shell still works.
+
+ -- KubeOS <mail@kubeos.in>  Tue, 01 Dec 2026 19:55:00 +0530
+
+kubeos-dashboard (0.1.0-21) trixie; urgency=medium
+
+  * A Notifications page: the administrator's address and the SMTP relay that
+    delivers this node's alerts (user spec, 2026-11-29). The address comes from the
+    installer (/etc/kubeos/admin-email) and is editable here; the relay (host, port,
+    username, password, TLS, from) is stored in /etc/kubeos/smtp.conf and written to
+    /etc/msmtprc, both 0600, and the password is never sent back to the browser. A
+    banner says so when no relay is configured, and "Send test email" runs msmtp on
+    the node through kubeos-console.service - no Pod, as always.
+    New console endpoints: GET/POST /notifications and POST /notifications/test.
+
+ -- KubeOS <mail@kubeos.in>  Sat, 29 Nov 2026 13:20:00 +0530
+
+kubeos-dashboard (0.1.0-20) trixie; urgency=medium
+
+  * The two children of the Helm group lost their little glyphs: "Releases" and "Install" now render as
+    plain text next to the group's own icon (user: "remove that small symbols from infront of releases
+    and install.. don't touch another fields"). Nothing else changed - the group keeps its icon, both
+    pages behave exactly as in 0.1.0-19, and the whole diff is the removal of two `icon:` properties from
+    `registerSidebarEntry` in kubeos/src/helm.tsx.
+  * Carries everything from 0.1.0-18 and 0.1.0-19 as well: the working Helm section (install from an
+    uploaded chart, upgrade, rollback, uninstall - each previewed first, destructive two behind a typed
+    confirmation, uninstall refused for kubeos-system / kube-system on the node), and the removal of the
+    sidebar DOM-ordering hack that had made the Helm tree disappear under Disks.
+
+ -- KubeOS <mail@kubeos.in>  Sun, 22 Nov 2026 14:45:00 +0530
+
+kubeos-dashboard (0.1.0-19) trixie; urgency=medium
+
+  * FIX, and it broke a shipped page: clicking Helm showed the Helm releases page but the SIDEBAR put
+    "Releases" and "Install" under Disks, and the Disks pages (LVM / LVM-Thin) disappeared. User, with a
+    screenshot ("worst.png"): "when i click helm it going to disks". Cause: disks.tsx moved the Disks
+    entry in the rendered sidebar with DOM surgery (Headlamp gives a plugin no ordering API, so the group
+    was relocated to sit right after Storage by re-seating sibling nodes). That code decided which child
+    list belonged to Storage BY EXCLUSION - "the list that is not ours" - which was only true while one
+    plugin group could be expanded at a time. The new Helm group is a second expandable group, so the
+    function took Helm's child list for Storage's and moved it after Disks: the Helm tree vanished into
+    the Disks group and Disks' own children were left out of place. Worse, any DOM move invalidates
+    React's list reconciliation, so React then re-inserted the next group's list at the wrong index -
+    which is why a narrower rewrite of the same surgery still produced a wrong sidebar.
+  * The surgery is GONE. The Disks group is now a plain top-level entry and its place comes from
+    registration order (disks.tsx is imported first among the KubeOS pages, so it appears before Join
+    Cluster / Helm / Snapshots / Rebalance, right after Headlamp's own entries). Cost, stated plainly:
+    Disks is no longer immediately below Storage. A sidebar in a slightly different order is a much
+    smaller problem than a page that cannot be reached, and no further plugin group can be broken by it.
+  * Verified in a real browser in both directions: opening Helm shows its own child list [Releases,
+    Install] directly under Helm and navigates to /kubeos-helm/releases; opening Disks shows [LVM,
+    LVM-Thin] under Disks and navigates to /kubeos-disks/lvm; going back to Helm is still correct.
+
+ -- KubeOS <mail@kubeos.in>  Sun, 22 Nov 2026 14:10:00 +0530
+
+kubeos-dashboard (0.1.0-18) trixie; urgency=medium
+
+  * The read-only "Apps" page becomes a working "Helm" section. The user's words: "rename Apps to
+    Helm and add important operations to dashboard like what user will do with helm command in
+    terminal.. i just don't want to see only information". So it is now a sidebar GROUP with two
+    children, "Releases" (the old page, plus buttons) and "Install" (a form), and the operations a
+    terminal user runs are the ones it offers:
+      - helm install    -> Install: pick an uploaded chart (or a chart path on the node), name,
+                           namespace, values YAML, PREVIEW, then Install
+      - helm upgrade    -> Releases > Upgrade: values prefilled from the release, chart optional
+                           (the node reuses the uploaded chart it was installed from), PREVIEW,
+                           then Upgrade
+      - helm history    -> already there, and now the source of the rollback choices
+      - helm rollback   -> Releases > Rollback: pick a revision, optional preview, typed confirm
+      - helm uninstall  -> Releases > Uninstall: typed confirmation of the release name, and the
+                           node refuses kubeos-system / kube-system no matter what the page asks
+      - helm get values -> shown, and edited in YAML (the same text helm itself would print)
+    Charts are uploaded from the browser (`POST /helm/upload`, 64 MiB cap, the stored filename is
+    generated by the node, and the archive must really contain a Chart.yaml before it is offered
+    to helm); the last 20 uploads are kept.
+  * STILL NO POD, JOB OR EXEC (user decision 2026-11-12): every operation is one `helm` call on
+    the host through kubeos-console.service, with an argument list, one at a time (a second
+    mutation is refused while one runs - measured with four simultaneous installs: three refused,
+    one applied), each logged with the client address, and every release name, namespace, revision
+    and chart path validated before it can reach argv.
+  * PREVIEW IS ALWAYS `--dry-run=client`, never `server`: client mode renders the chart without
+    contacting the API, so a preview cannot create a namespace even where helm's own
+    `--create-namespace --dry-run=server` combination has been reported to persist one. The apply
+    button stays disabled until the form has been previewed and has not been edited since.
+  * Two defects found while testing it, both fixed here:
+      - a %-format mistake in the success log made the node answer a *completed* install/upgrade
+        with a dropped connection, which reads as "it did not happen" and invites a retry of
+        something already applied. The handler now answers 500 with "the node ran the Helm command
+        but could not report it" instead of dying, and the format string is correct.
+      - MUI closes a Dialog on a backdrop click, so a click just outside the paper threw away a
+        half-filled form; and because the page and the dialog both have a button called "Upgrade",
+        the closed dialog silently turned the next click into a no-op. Backdrop clicks no longer
+        close a Helm dialog (Escape still does).
+  * Verified in a real browser (headless Chromium logging in, clicking the sidebar): the group
+    expands to Releases/Install, Install disabled the apply button until preview and rendered the
+    ConfigMap in the preview, installed webdemo/webdemo, upgraded it through the dialog, refused
+    the uninstall button until the release name was typed, then uninstalled it. No Pod or Job was
+    created at any point.
+
+ -- KubeOS <mail@kubeos.in>  Sun, 22 Nov 2026 13:40:00 +0530
+
+kubeos-dashboard (0.1.0-17) trixie; urgency=medium
+
+  * Two defects the first screenshot of the working page showed, both mine:
+    - "Objects" read `—` for every release. helm v4 returns `info.resources` as a DICT keyed by
+      `<apiVersion>/<kind>` whose values are the objects of that kind
+      (`{"v1/ConfigMap": [ {...} ]}`), not the flat list v3 had, so `Array.isArray` was false and
+      the page fell back to a dash. The count now sums the per-kind lists and still accepts a plain
+      array. My earlier check said "resources: 1" because `len()` of a one-key dict is also 1 - an
+      agreeing number that proved nothing.
+    - The title was printed twice ("Apps / Apps / Helm releases on this node …") because the page
+      drew its own heading inside a section box that already has one. The subtitle and the Refresh
+      button remain.
+  * Same read-only page otherwise; verified by logging into the dashboard in a headless browser,
+    clicking "Apps" in the sidebar and reading the rendered table and detail panel back from the
+    DOM, with a two-ConfigMap demo chart so the object count is not another accidental 1.
+
+ -- KubeOS <mail@kubeos.in>  Sun, 22 Nov 2026 12:45:00 +0530
+
+kubeos-dashboard (0.1.0-16) trixie; urgency=medium
+
+  * The "Apps" menu entry in 0.1.0-15 was a dead label: it appeared in the sidebar and clicking it
+    did nothing (user: "it is like dummy button"). Cause: `registerSidebarEntry` was called without
+    a `url`, and an entry that claims a `name` nothing else uses but carries no `url` is rendered as
+    a GROUP heading, not a link. It now passes `url: '/kubeos-apps'` (plus `parent: null`), which is
+    what every other KubeOS page does - `nfs.tsx`, `snapshots.tsx`, `rebalance.tsx` all pass it, and
+    the only entries that legitimately omit it are groups whose children carry one ("Disks").
+    Found by the user, not by me: the Helm endpoints were verified with curl but the page was never
+    rendered in a browser, which is the one check that would have caught it. It is now checked that
+    way - a headless browser logs into the dashboard, clicks "Apps" in the sidebar, and the release
+    table is read back from the DOM.
+  * Nothing else changed: same read-only page, same `/helm/*` endpoints, same release identity.
+
+ -- KubeOS <mail@kubeos.in>  Sun, 22 Nov 2026 12:20:00 +0530
+
+kubeos-dashboard (0.1.0-15) trixie; urgency=medium
+
+  * New "Apps" page: what Helm has deployed on this node, from the dashboard instead of an SSH
+    session (user asked for Helm in the dashboard, 2026-11-22). It lists every release across
+    namespaces (name, namespace, chart, app version, revision, status, updated) and, for the
+    selected one, its status and chart notes, the values the user supplied, the revision history
+    and the rendered manifest; it also shows which chart repositories are configured.
+    READ-ONLY on purpose: a page that can only look cannot break a cluster, so it ships first.
+    Install, upgrade, rollback and uninstall are the next change, each with a dry-run diff and a
+    typed confirmation, and with uninstall refused for kubeos-system and kube-system (user
+    decision 2026-11-22).
+  * It is NOT a Pod, a Job or an exec (user decision 2026-11-12): the page calls
+    kubeos-console.service, which runs `helm` on the host with an argument list - the same gate
+    as the LVM actions (token + Origin, one action at a time, 60 s timeout, logged with the client
+    address). Release names and namespaces are validated against a DNS-label pattern before they
+    reach argv, so nothing user-supplied can become an option or a shell word.
+  * Measured on helm v4.3.0 (not assumed, and it changed the code): `list -A -o json`,
+    `history -o json` and `get values -o json` behave as expected, but **`status -o json` no
+    longer carries a `chart` block** (v3 did) - it has apply_method/info/manifest/name/namespace/
+    version, with the objects it created under info.resources. The page therefore takes the chart
+    and app version from the list row and shows the resource count from info.resources.
+  * Two pre-existing type errors fixed while in here, both in code this page depends on:
+    `certificateHint(config.port)` passed an argument to a function that takes none, and the
+    Shell button's socket error path interpolated `${hostname}` - a name that does not exist -
+    so it threw a ReferenceError exactly when the shell had already failed and the hint never
+    appeared. `npm run tsc` is clean now; the message is the one-origin one that 0.1.0-13 made true.
+  * Verified on 192.168.122.5 with a throwaway ConfigMap-only chart: both endpoints answered,
+    an injection-shaped release name got 400, a missing release got 404, a bad token 403, no Pod
+    or Job was created by any of it, and the test release was removed afterwards.
+
+ -- KubeOS <mail@kubeos.in>  Sun, 22 Nov 2026 12:05:00 +0530
+
+kubeos-dashboard (0.1.0-14) trixie; urgency=medium
+
+  * The dashboard is drawn at 70%, the size it was signed off at (user, 2026-11-22:
+    sizedashboard.png is the product read in a 1366x768 window at 70% browser zoom). Headlamp lays
+    itself out for a wide viewport, so at 100% in that window the sidebar, the four Overview cards
+    and the Events table are cramped and the whole UI reads as too big.
+    The gateway now injects html{zoom:0.7} into <head> of every proxied Headlamp page, before the
+    first paint. `zoom` is the only lever that reproduces browser zoom: it scales the layout AND
+    enlarges the CSS viewport (~1366 px becomes ~1950 px), so MUI's breakpoints pick the wide
+    layout. Smaller typography/density would leave the layout believing it has 1366 px, and
+    transform: scale() would shrink the 1366 px render into a corner with a 30% gap.
+  * The scaled shell now fills the window. Headlamp's outermost element is
+    Box{sx:{display:"flex",height:"100dvh"}} - a viewport unit, which `zoom` does not rescale - so
+    it was laid out at the window's real height and then drawn at 70%, leaving an empty band under
+    the UI (user: notstreched.png). The shell's height is divided by the factor to compensate.
+    First attempt applied the height to html/body/#root, one level above the sized element, and
+    could not have worked; the rule now targets #root>div as well.
+  * Proxied HTML is served Cache-Control: no-store. It carries the injected rules, so a corrected
+    rule looked like "nothing changed" while the browser re-used the cached shell.
+  * KUBEOS_UI_ZOOM overrides the factor per node (1 = unscaled), and any browser can override it
+    for itself once with ?zoom=0.68 (kept in localStorage), which moves the divided heights too.
+    Browsers without `zoom` (Firefox before 126) ignore the rule and show 100%.
+
+ -- KubeOS <mail@kubeos.in>  Sun, 22 Nov 2026 11:25:00 +0530
+
+kubeos-dashboard (0.1.0-13) trixie; urgency=medium
+
+  * The console hop now presents the console's own Origin. console.py accepts a handshake or an
+    action only when the hostname in Origin equals the hostname in Host, and 0.1.0-12 forwarded
+    the browser's origin (https://<node>:30443) while sending Host: 127.0.0.1:30444 - so every
+    Shell click through the gateway was answered 403 "bad origin" and the page said "the host
+    console closed this session" (measured in Firefox 2026-11-21). The origin the console expects
+    is now set on this internal hop; its check is unchanged for anything talking to it directly.
+    Why 0.1.0-12's own test passed: the test client sent no Origin header at all, which is why a
+    real browser was needed to find this.
+
+ -- KubeOS <mail@kubeos.in>  Sat, 21 Nov 2026 23:25:00 +0530
+
+kubeos-dashboard (0.1.0-12) trixie; urgency=medium
+
+  * The browser no longer talks to the node console's own port. A browser treats every port as a
+    separate site, so reaching the console on :30444 meant a SECOND certificate exception, and
+    until somebody accepted it the Shell button failed with "could not reach the node console on
+    port 30444" - a step no user can be expected to know about. The gateway that already serves
+    :30443 now proxies /console-api/* to the console internally, so the whole product has one
+    origin and one certificate.
+  * Configured, not hardcoded: KUBEOS_CONSOLE_URL (default https://127.0.0.1:30444),
+    KUBEOS_CONSOLE_CA (default /etc/kubeos-dashboard/ca.crt) and KUBEOS_CONSOLE_TLS_VERIFY
+    (default 1). The internal hop still VERIFIES the console's certificate against the cluster CA
+    - only the name check is relaxed, because the hop dials 127.0.0.1 while the leaf carries the
+    node's address. Verification is not switched off anywhere else.
+  * The terminal WebSocket, restart/power-off and the snapshot download all use the same origin;
+    the console token travels either as an Authorization header or as ?token= (a browser cannot
+    set headers on a WebSocket) and is passed through untouched - access logs keep the path and
+    drop the query, so a token never reaches the journal.
+
+ -- KubeOS <mail@kubeos.in>  Sat, 21 Nov 2026 23:05:00 +0530
+
+kubeos-dashboard (0.1.0-11) trixie; urgency=medium
+
+  * Silence one real lintian error honestly instead of renaming a date. 0.1.0-9 and 0.1.0-10 were
+    both uploaded on 2026-11-20, so the newest changelog entry carries the same date as the one
+    below it and lintian reports latest-changelog-entry-without-new-date - a packaging rule about
+    the date line, not about this package. Backdating an entry to hide it would be a lie, so
+    debian/kubeos-dashboard.lintian-overrides documents it instead.
+
+ -- KubeOS <mail@kubeos.in>  Fri, 20 Nov 2026 22:20:00 +0530
+
+kubeos-dashboard (0.1.0-10) trixie; urgency=medium
+
+  * Carries a marker line in console.py so the redeploy-on-upgrade behaviour can be verified by
+    CONTENT, not only by a timestamp: after `apt upgrade kubeos-dashboard` the deployed
+    /usr/lib/kubeos-console/console.py must contain it without anyone stopping or starting the
+    install unit by hand.
+
+ -- KubeOS <mail@kubeos.in>  Fri, 20 Nov 2026 20:40:00 +0530
+
+kubeos-dashboard (0.1.0-9) trixie; urgency=medium
+
+  * Actually ship the 0.1.0-8 postinst. It never reached the package: the build sync copied a
+    named list of files (changelog, the two python services, the release tarball) and
+    debian/postinst was not on it, so 0.1.0-8 installed without it and the upgrade still did
+    not redeploy the release. The sync now copies the whole debian/ directory, and the package
+    was checked for the script before publishing this time.
+
+ -- KubeOS <mail@kubeos.in>  Fri, 20 Nov 2026 20:45:00 +0530
+
+kubeos-dashboard (0.1.0-8) trixie; urgency=medium
+
+  * Deploy the release on upgrade. The package ships a tarball, and unpacking it is done by
+    kubeos-dashboard-install.service (kubeos-cli) - Type=oneshot with RemainAfterExit=yes, so
+    that unit answers "active (exited)" for ever and a bare `systemctl start` is a no-op.
+    Measured 2026-11-20: `apt upgrade kubeos-dashboard` moved the package from 0.1.0-6 to
+    0.1.0-7 while the RUNNING console kept the old code, so the fix inside it did nothing until
+    the unit was stopped, reset-failed and started by hand. postinst now does exactly that
+    (warn-only if it cannot), so an upgrade takes effect immediately.
+
+ -- KubeOS <mail@kubeos.in>  Fri, 20 Nov 2026 20:35:00 +0530
+
+kubeos-dashboard (0.1.0-7) trixie; urgency=medium
+
+  * Deleting an etcd snapshot from the dashboard now works in a browser. The page issues the
+    delete as HTTP DELETE, but the console's CORS preflight advertised only
+    "POST, PUT, GET, OPTIONS" - so the browser refused to send the request and the page showed
+    "Failed to fetch", with nothing reaching the service at all (measured 2026-11-20: the
+    console journal had no DELETE from the browser, while the same call from curl - which
+    ignores CORS - deleted the file perfectly). DELETE is now in the advertised list.
+
+ -- KubeOS <mail@kubeos.in>  Fri, 20 Nov 2026 20:25:00 +0530
+
+kubeos-dashboard (0.1.0-6) trixie; urgency=medium
+
+  * Stop printing a traceback every time a browser leaves. Neither `authproxy.py` nor
+    `console.py` overrode `BaseServer.handle_error`, and that default prints a full stack for
+    ANY exception that escapes a request - including the entirely normal `BrokenPipeError`
+    from a closed tab, a reload mid-page, or a probe that gave up. Measured 2026-11-20 on the
+    busiest node: 12 tracebacks in one journal, every one raised inside `socketserver.write`,
+    each of them making a healthy gateway look like it was crashing. Both services now answer
+    such a disconnect with one journal line ("went away mid-response") and keep the traceback
+    for anything that is genuinely broken.
+  * The vendored release was rebuilt from this tree and compared file by file against the one
+    that shipped in 0.1.0-5: every file is byte-identical except `authproxy.py` and
+    `console/console.py` (plus the generated `VERSION` build-date and `sha256sums.txt`).
+
+ -- KubeOS <mail@kubeos.in>  Fri, 20 Nov 2026 07:58:00 +0530
+
+kubeos-dashboard (0.1.0-5) trixie; urgency=medium
+
+  * Ship the release archive itself instead of rebuilding it. The package carries the exact
+    tarball that was verified in the ISO (vendor/release, its sha256 checked at build time),
+    so package content and tested artefact are the same bytes by construction. Rebuilding
+    from source meant trusting a branch, and doing that shipped main - which is behind dev -
+    dropping the rebalance feature and the etcd-snapshot fix.
+  * Version numbering follows Debian exactly from here: upstream version 0.1.0, revision 5
+    (the fifth packaging revision of this upstream version).
+
+ -- KubeOS <mail@kubeos.in>  Thu, 19 Nov 2026 20:45:00 +0530
+
+kubeos-dashboard (0.1.0-1kubeos2) trixie; urgency=medium
+
+  * (superseded numbering) rebuilt with the plugin published as id "kubeos" again.
+
+ -- KubeOS <mail@kubeos.in>  Thu, 19 Nov 2026 19:20:00 +0530
+
+kubeos-dashboard (0.1.0-1kubeos1) trixie; urgency=medium
+
+  * Initial packaging: the release archive installed at /usr/share/kubeos/dashboard/ with the
+    RELEASE marker and SHA256 that kubeos-dashboard-install verifies.
+
+ -- KubeOS <mail@kubeos.in>  Thu, 19 Nov 2026 10:15:00 +0530

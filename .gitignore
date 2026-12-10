@@ -1,0 +1,32 @@
+# dependencies
+node_modules/
+
+# plugin build output is committed on purpose (see README): the Debian live-build
+# machine has no Node toolchain, so the image build must be able to consume a
+# ready-made bundle.
+
+# editor / OS noise
+.DS_Store
+*.swp
+
+# screenshots taken to verify a change against the live cluster; evidence for a
+# conversation, not part of the product
+.shots/
+
+# assemble-binary output (deploy/binary/build-binary.sh); the plugin bundle inside
+# kubeos-branding/dist IS tracked, this is the release tarball area
+/release/
+debian/files
+debian/*.substvars
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/kubeos-dashboard/
+__pycache__/
+debian/*.debhelper.log
+
+# private working notes - never published (the sync script excludes them by name)
+MEMORY.md
+AGENTS.md
+BUILD.md
+CLI_REQUIREMENTS.md
+docs/

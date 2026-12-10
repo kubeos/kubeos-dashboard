@@ -1,0 +1,17 @@
+KubeOS Dashboard
+Copyright 2026 KubeOS contributors
+
+This product is based on Headlamp (https://github.com/kubernetes-sigs/headlamp),
+Copyright 2019-2025 The Kubernetes Authors, licensed under the Apache License 2.0.
+
+Headlamp is a CNCF sandbox project. KubeOS is not affiliated with, endorsed by, or
+sponsored by the Cloud Native Computing Foundation, the Kubernetes project, or the
+Headlamp maintainers. The name "KubeOS" and the KubeOS marks identify this
+distribution only.
+
+This release redistributes the unmodified Headlamp server binary and frontend (the
+layer contents of the upstream container image, vendored in vendor/headlamp/ and
+verified by digest at build time). Headlamp's own licence notice ships next to this
+file as LICENSE.headlamp. Everything KubeOS adds - the login gateway, the host
+console, the installer, the trust helper and the kubeos-branding plugin (theme, logo
+and pages) - is this project's own work under the same Apache License 2.0.
